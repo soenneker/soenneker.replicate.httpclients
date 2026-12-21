@@ -16,9 +16,9 @@ public sealed class ReplicateOpenApiHttpClient : IReplicateOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _cacheKey = $"{nameof(ReplicateOpenApiHttpClient)}:{Guid.NewGuid():N}";
+    private readonly string _cacheKey = CreateCacheKey();
 
-    private const string _prodBaseUrl = "https://api.replicate.com/v1/";
+    private static readonly Uri _prodBaseAddress = new("https://api.replicate.com/v1/");
 
     public ReplicateOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -28,22 +28,30 @@ public sealed class ReplicateOpenApiHttpClient : IReplicateOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_cacheKey, (config: _config, baseUrl: _config["Replicate:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_cacheKey, _config, static config =>
         {
-            var apiKey = state.config.GetStringStrict("Replicate:ApiKey");
-            string authHeaderName = state.config["Replicate:AuthHeaderName"] ?? "Authorization";
-            string authHeaderValueTemplate = state.config["Replicate:AuthHeaderValueTemplate"] ?? "Bearer {token}";
-            string authHeaderValue = authHeaderValueTemplate.Replace("{token}", apiKey, StringComparison.Ordinal);
+            string? baseUrl = config["Replicate:ClientBaseUrl"];
+            var apiKey = config.GetStringStrict("Replicate:ApiKey");
+            string authHeaderName = config["Replicate:AuthHeaderName"] ?? "Authorization";
+            string? template = config["Replicate:AuthHeaderValueTemplate"];
+            string authHeaderValue = template is null ? "Bearer " + apiKey : template.Replace("{token}", apiKey, StringComparison.Ordinal);
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     {authHeaderName, authHeaderValue},
                 }
             };
         }, cancellationToken);
+    }
+
+    private static string CreateCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
